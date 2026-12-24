@@ -39,9 +39,9 @@ await store.init();
 const ai = new AiService({
   apiKey: process.env.AITUNNEL_API_KEY,
   baseUrl: process.env.AITUNNEL_BASE_URL,
-  model: process.env.AITUNNEL_MODEL || 'gpt-5.4-mini',
-  reasoningEffort: process.env.AITUNNEL_REASONING_EFFORT || 'none',
-  timeoutMs: process.env.AITUNNEL_TIMEOUT_MS || 20000
+  model: process.env.AI_MODEL || process.env.AITUNNEL_MODEL || 'gpt-6-luna',
+  reasoningEffort: process.env.AI_REASONING_EFFORT || process.env.AITUNNEL_REASONING_EFFORT || 'low',
+  timeoutMs: process.env.AI_TIMEOUT_MS || process.env.AITUNNEL_TIMEOUT_MS || 45000
 });
 
 const tts = new TtsService({
