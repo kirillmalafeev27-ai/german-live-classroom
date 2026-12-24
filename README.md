@@ -24,12 +24,9 @@
 
 ## Модель AITUNNEL
 
-На момент сборки в документации AITUNNEL есть модели:
+По умолчанию используется `gpt-6-luna` с `reasoning_effort=low` (`AITUNNEL_REASONING_EFFORT`, `off` — не передавать). Модель выбирается переменной `AITUNNEL_MODEL` (или `AI_MODEL`, она важнее), поэтому другую модель можно включить без изменения кода. Если на хостинге уже задано `AITUNNEL_MODEL=gpt-5.4-mini`, его нужно поменять там же.
 
-- `gpt-5.4-mini` — дефолт для минимальной задержки;
-- `gpt-5.5` — более качественный, но более тяжёлый вариант.
-
-Отдельного идентификатора `gpt-5.5-mini` в опубликованном списке нет. Модель выбирается переменной `AITUNNEL_MODEL`, поэтому при появлении такого ID достаточно поменять значение без изменения кода.
+После трёх платных неудач подряд (таймаут, пустой или невалидный ответ) сервер 10 минут не обращается к модели (`AI_MAX_FAILURES`, `AI_PAUSE_MS`), каждая следующая пауза вдвое дольше: такие вызовы AI Tunnel тоже списывает.
 
 ## Локальный запуск
 
@@ -59,8 +56,8 @@ DATA_DIR=/var/data
 
 AITUNNEL_API_KEY=...
 AITUNNEL_BASE_URL=https://api.aitunnel.ru/v1
-AITUNNEL_MODEL=gpt-5.4-mini
-AITUNNEL_REASONING_EFFORT=none
+AITUNNEL_MODEL=gpt-6-luna
+AITUNNEL_REASONING_EFFORT=low
 
 ELEVENLABS_API_KEY=...
 ELEVENLABS_VOICE_ID=...

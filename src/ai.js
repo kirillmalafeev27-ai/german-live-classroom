@@ -37,12 +37,20 @@ const FUNCTION_WORDS = new Set([
 ]);
 
 export class AiService {
-  constructor({ apiKey, baseUrl, model, reasoningEffort = 'none', timeoutMs = 20000 }) {
+  constructor({ apiKey, baseUrl, model, reasoningEffort = 'low', timeoutMs = 45000 }) {
     this.apiKey = apiKey;
     this.baseUrl = String(baseUrl || 'https://api.aitunnel.ru/v1').replace(/\/$/, '');
-    this.model = model || 'gpt-5.4-mini';
-    this.reasoningEffort = reasoningEffort;
-    this.timeoutMs = Number(timeoutMs || 20000);
+    this.model = model || 'gpt-6-luna';
+    // 'off' — не передавать reasoning_effort вовсе.
+    this.reasoningEffort = reasoningEffort && reasoningEffort !== 'off' ? reasoningEffort : null;
+    this.timeoutMs = Number(timeoutMs || 45000);
+    this.guard = {
+      failures: 0,
+      pauses: 0,
+      pausedUntil: 0,
+      maxFailures: Math.max(1, Number(process.env.AI_MAX_FAILURES || 3)),
+      pauseMs: Math.max(0, Number(process.env.AI_PAUSE_MS || 10 * 60_000))
+    };
   }
 
   get enabled() {
@@ -143,41 +151,116 @@ export class AiService {
     });
   }
 
-  async requestChat({ messages, maxTokens, temperature = 0.15 }) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: this.model,
-          messages,
-          response_format: { type: 'json_object' },
-          temperature,
-          max_tokens: maxTokens,
-          stream: false,
-          reasoning: {
-            effort: this.reasoningEffort,
-            exclude: true
-          }
-        }),
-        signal: controller.signal
-      });
+  // Предохранитель: после AI_MAX_FAILURES платных неудач подряд (таймаут, обрыв, пустой или
+  // невалидный ответ) модель не вызывается AI_PAUSE_MS, каждая следующая пауза вдвое дольше
+  // (до 6 ч); класс в это время получает запасные реплики. AI Tunnel берёт деньги и за ответ,
+  // которого не дождались.
+  notePaidFailure(reason) {
+    this.guard.failures += 1;
+    if (this.guard.failures < this.guard.maxFailures) return;
+    this.guard.failures = 0;
+    this.guard.pauses += 1;
+    const pauseMs = Math.min(this.guard.pauseMs * 2 ** (this.guard.pauses - 1), 6 * 60 * 60_000);
+    this.guard.pausedUntil = Date.now() + pauseMs;
+    console.warn(`[AITUNNEL] ${this.guard.maxFailures} платных неудач подряд (последняя: ${reason}) — пауза ${Math.round(pauseMs / 60_000)} мин`);
+  }
 
-      const raw = await response.text();
+  notePaidSuccess() {
+    this.guard.failures = 0;
+    this.guard.pauses = 0;
+  }
+
+  async requestChat({ messages, maxTokens, temperature = 0.15 }) {
+    const pausedFor = this.guard.pausedUntil - Date.now();
+    if (pausedFor > 0) {
+      throw new Error(`AITUNNEL на паузе после неудачных ответов, ещё ${Math.ceil(pausedFor / 60_000)} мин`);
+    }
+    // Отказ из-за параметра (HTTP 400) бесплатен: запрос повторяется без него. Рассуждающие
+    // модели не принимают temperature и max_tokens; reasoning_effort понимают не все.
+    let tokenField = 'max_tokens';
+    let effort = this.reasoningEffort;
+    let temp = temperature;
+    let responseFormat = { type: 'json_object' };
+    for (;;) {
+      // Рассуждение расходует те же токены ответа: без запаса JSON обрывается и не разбирается.
+      const limit = effort && effort !== 'none' ? maxTokens + 800 : maxTokens;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+      let response;
+      let raw;
+      try {
+        response = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${this.apiKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: this.model,
+            messages,
+            ...(responseFormat ? { response_format: responseFormat } : {}),
+            ...(temp !== undefined ? { temperature: temp } : {}),
+            [tokenField]: limit,
+            stream: false,
+            ...(effort ? { reasoning_effort: effort } : {})
+          }),
+          signal: controller.signal
+        });
+        raw = await response.text();
+      } catch (error) {
+        const reason = error?.name === 'AbortError'
+          ? `нет ответа за ${Math.round(this.timeoutMs / 1000)} с`
+          : error?.message || String(error);
+        this.notePaidFailure(reason);
+        throw new Error(`AITUNNEL: ${reason}`);
+      } finally {
+        clearTimeout(timeout);
+      }
+
       if (!response.ok) {
+        if (response.status === 400) {
+          if (tokenField === 'max_tokens' && /max_completion_tokens/.test(raw)) {
+            tokenField = 'max_completion_tokens';
+            continue;
+          }
+          if (effort && /reasoning/i.test(raw)) {
+            effort = effort === 'none' ? 'low' : null;
+            continue;
+          }
+          if (temp !== undefined && /temperature/i.test(raw)) {
+            temp = undefined;
+            continue;
+          }
+          if (responseFormat && /response_format/i.test(raw)) {
+            responseFormat = null;
+            continue;
+          }
+        }
         throw new Error(`HTTP ${response.status}: ${raw.slice(0, 500)}`);
       }
-      const payload = JSON.parse(raw);
+
+      let payload;
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        this.notePaidFailure('ответ не JSON');
+        throw new Error('AITUNNEL вернул не JSON');
+      }
       const content = payload?.choices?.[0]?.message?.content;
-      if (!content) throw new Error('Пустой ответ модели');
-      return safeJson(content);
-    } finally {
-      clearTimeout(timeout);
+      if (!content) {
+        this.notePaidFailure('пустой ответ');
+        throw new Error(`Пустой ответ модели (finish_reason: ${payload?.choices?.[0]?.finish_reason || '?'})`);
+      }
+      let json;
+      try {
+        json = safeJson(content);
+      } catch (error) {
+        console.warn(`[AITUNNEL] невалидный ответ: ${String(content).replace(/\s+/g, ' ').slice(0, 600)}`);
+        this.notePaidFailure('невалидный JSON');
+        throw error;
+      }
+      this.notePaidSuccess();
+      return json;
     }
   }
 }

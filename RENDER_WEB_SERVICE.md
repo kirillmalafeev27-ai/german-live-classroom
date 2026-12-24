@@ -61,15 +61,15 @@ SESSION_SECRET=<случайная строка 32+ символа>
 PUBLIC_URL=https://<имя-сервиса>.onrender.com
 AITUNNEL_API_KEY=<ключ AITUNNEL>
 AITUNNEL_BASE_URL=https://api.aitunnel.ru/v1
-AITUNNEL_MODEL=gpt-5.4-mini
-AITUNNEL_REASONING_EFFORT=none
+AITUNNEL_MODEL=gpt-6-luna
+AITUNNEL_REASONING_EFFORT=low
 AITUNNEL_STT_MODEL=whisper-1
 ELEVENLABS_API_KEY=<ключ ElevenLabs>
 ELEVENLABS_VOICE_ID=<ID немецкого голоса>
 ELEVENLABS_TTS_MODEL=eleven_flash_v2_5
 ```
 
-`gpt-5.5-mini` сейчас не опубликован как отдельный ID в документации AITUNNEL. Для быстрого режима используйте `gpt-5.4-mini`; для максимального качества — `gpt-5.5`.
+По умолчанию — `gpt-6-luna` с `AITUNNEL_REASONING_EFFORT=low`. Если в настройках сервиса осталось `AITUNNEL_MODEL=gpt-5.4-mini`, поменяйте его на `gpt-6-luna`.
 
 ### Распознавание речи (STT) — AITUNNEL Whisper
 
